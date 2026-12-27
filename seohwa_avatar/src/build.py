@@ -1,20 +1,29 @@
 """Assemble: python build.py -> ../yeonseohwa.blend ; other scripts import build()"""
 import bpy,sys,os,numpy as np
 import addon_utils
-import parts,facehair
+import parts,face,hair
 from core import *; from figure import *
 from parts import G,FING,PB,TP
 HERE=os.path.dirname(os.path.abspath(__file__)); ROOT=os.path.dirname(HERE); TEX=ROOT+'/textures/'
 def srgb(c): c=np.array(c)/255; return tuple(np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4))+(1.,)
 #       base rgb / texture , shade multiplier (tint), outline
-MATS={'skin':((255,229,217),(.97,.76,.76)),'face':('face',(.97,.78,.78)),'lid':('face',(.97,.78,.78)),'hair':('hair',(.66,.62,.80)),'tail':('hair',(.66,.60,.78)),'navy':((55,58,97),(.62,.62,.76)),'navydark':((44,46,80),(.62,.62,.76)),'sub':((92,98,145),(.7,.7,.8)),
+MATS={'skin':('body',(.97,.76,.76)),'nail':((255,196,206),(.94,.72,.78)),'face':('face',(.97,.78,.78)),'lid':('face',(.97,.78,.78)),'hair':('hair',(.66,.62,.80)),'tail':('hair',(.66,.60,.78)),'navy':((55,58,97),(.62,.62,.76)),'navydark':((44,46,80),(.62,.62,.76)),'sub':((92,98,145),(.7,.7,.8)),
  'black':((40,40,53),(.60,.60,.72)),'pink':((247,112,186),(.80,.62,.80)),'lotus':((255,142,208),(.90,.62,.82)),'earpink':((248,140,196),(.86,.68,.82)),'white':((246,246,252),(.80,.80,.93)),'cyan':((84,212,240),(.66,.76,.88)),
  'silver':((206,210,222),(.66,.68,.78)),'gold':((226,178,70),(.78,.62,.52)),'stocking':('stocking',(.64,.64,.78)),'skirt':('skirt',(.62,.62,.76)),'logo':('logo',(.8,.7,.85)),'plate':('plate',(.72,.74,.84)),'strap':('strap',(.65,.65,.75)),
- 'eyewhite':((250,250,255),(.86,.86,.94)),'iris':('iris',(1,1,1)),'lash':((33,30,56),(1,1,1)),'crease':((190,130,130),(1,1,1)),'brow':((60,56,92),(1,1,1)),'lip':((168,74,86),(1,1,1)),'mouthin':((140,42,62),(1,1,1)),'tongue':((236,120,130),(1,1,1))}
-FLAT={'eyewhite','iris','lash','crease','brow','lip','mouthin','tongue'}; ALPHA={'logo','iris'}
+ 'eyewhite':('eyewhite',(1,1,1)),'iris':('iris',(1,1,1)),'lash':((40,28,50),(1,1,1)),'crease':((178,104,108),(1,1,1)),'teeth':((250,250,252),(1,1,1)),'earin':('earin',(.86,.68,.82)),'brow':((60,56,92),(1,1,1)),'lip':((168,74,86),(1,1,1)),'mouthin':((140,42,62),(1,1,1)),'tongue':((236,120,130),(1,1,1))}
+FLAT={'teeth','eyewhite','iris','lash','crease','brow','lip','mouthin','tongue'}; ALPHA={'logo','iris'}
 def material(n):
-    """cel-shaded material; also carries an (unused) Principled node so exports work"""
+    """cel-shaded material: 2-tone ramp x contact shadow, shade tint, rim light. Also carries a Principled node (unused here) for export."""
     m=bpy.data.materials.new(n); m.use_nodes=True; nt=m.node_tree; N_=nt.nodes; L=nt.links; base,sh=MATS[n]; N_.clear()
+    def mix(kind,fac,a,b):
+        x=N_.new('ShaderNodeMixRGB'); x.blend_type=kind
+        for i,v in enumerate((fac,a,b)):
+            if isinstance(v,(int,float)): x.inputs[i].default_value=v
+            elif isinstance(v,tuple): x.inputs[i].default_value=(*v[:3],1)
+            else: L.new(v,x.inputs[i])
+        return x.outputs[0]
+    def ramp(src,lo,hi,c1=(1,1,1,1)):
+        r=N_.new('ShaderNodeValToRGB'); r.color_ramp.elements[0].position=lo; r.color_ramp.elements[1].position=hi; r.color_ramp.elements[1].color=c1; L.new(src,r.inputs[0]); return r.outputs[0]
     out=N_.new('ShaderNodeOutputMaterial'); em=N_.new('ShaderNodeEmission'); pr=N_.new('ShaderNodeBsdfPrincipled'); pr.name='Export'; pr.inputs['Roughness'].default_value=.9
     if isinstance(base,str):
         t=N_.new('ShaderNodeTexImage'); t.image=bpy.data.images.load(TEX+base+'.png',check_existing=True); col=t.outputs[0]; L.new(col,pr.inputs['Base Color'])
@@ -23,13 +32,16 @@ def material(n):
         t=N_.new('ShaderNodeRGB'); t.outputs[0].default_value=srgb(base); col=t.outputs[0]; pr.inputs['Base Color'].default_value=srgb(base); m.diffuse_color=srgb(base)
     if n in FLAT: L.new(col,em.inputs[0])
     else:
-        d=N_.new('ShaderNodeBsdfDiffuse'); s=N_.new('ShaderNodeShaderToRGB'); bw=N_.new('ShaderNodeRGBToBW'); r=N_.new('ShaderNodeValToRGB'); L.new(d.outputs[0],s.inputs[0]); L.new(s.outputs[0],bw.inputs[0]); L.new(bw.outputs[0],r.inputs[0])
-        lo,hi=(.07,.12) if n in('face','lid') else (.13,.19) if n=='skin' else (.30,.37); r.color_ramp.elements[0].position=lo; r.color_ramp.elements[1].position=hi
-        mu=N_.new('ShaderNodeMixRGB'); mu.blend_type='MULTIPLY'; mu.inputs[0].default_value=1; L.new(col,mu.inputs[1]); mu.inputs[2].default_value=(*sh,1)
-        mx=N_.new('ShaderNodeMixRGB'); L.new(r.outputs[0],mx.inputs[0]); L.new(mu.outputs[0],mx.inputs[1]); L.new(col,mx.inputs[2]); L.new(mx.outputs[0],em.inputs[0])
-        if n in('hair','tail','navy','skirt','stocking','black','navydark'):   # soft rim keeps the dark parts readable
-            lw=N_.new('ShaderNodeLayerWeight'); lw.inputs[0].default_value=.25; rr=N_.new('ShaderNodeValToRGB'); rr.color_ramp.elements[0].position=.55; rr.color_ramp.elements[1].position=.95; rr.color_ramp.elements[1].color=(.10,.10,.17,1)
-            ad=N_.new('ShaderNodeMixRGB'); ad.blend_type='ADD'; ad.inputs[0].default_value=.55; L.new(lw.outputs[1],rr.inputs[0]); L.new(mx.outputs[0],ad.inputs[1]); L.new(rr.outputs[0],ad.inputs[2]); L.new(ad.outputs[0],em.inputs[0])
+        lw=N_.new('ShaderNodeLayerWeight'); lw.inputs[0].default_value=.3
+        if n=='stocking': col=mix('MIX',ramp(lw.outputs[1],.15,.75,(0,0,0,1)),col,srgb((92,76,104)))      # sheer where it faces the viewer
+        d=N_.new('ShaderNodeBsdfDiffuse'); s=N_.new('ShaderNodeShaderToRGB'); bw=N_.new('ShaderNodeRGBToBW'); L.new(d.outputs[0],s.inputs[0]); L.new(s.outputs[0],bw.inputs[0])
+        lo,hi=(.07,.12) if n in('face','lid') else (.13,.19) if n in('skin','nail') else (.30,.37); lit=ramp(bw.outputs[0],lo,hi)
+        if n not in('face','lid'):
+            ao=N_.new('ShaderNodeAmbientOcclusion'); ao.inputs['Distance'].default_value=.05; ao.samples=8; lit=mix('MULTIPLY',1.,lit,ramp(ao.outputs['AO'],.50,.80))
+        c=mix('MIX',lit,mix('MULTIPLY',1.,col,tuple(sh)),col)
+        dark=n in('hair','tail','navy','skirt','stocking','black','navydark','strap')
+        rim=ramp(lw.outputs[1],.58,.95,(.11,.11,.19,1) if dark else (.07,.05,.06,1)); c=mix('ADD',.6 if dark else .5,c,mix('MULTIPLY',1.,rim,lit) if not dark else rim)
+        L.new(c,em.inputs[0])
     if n in ALPHA:
         tr=N_.new('ShaderNodeBsdfTransparent'); ms=N_.new('ShaderNodeMixShader'); L.new(t.outputs[1],ms.inputs[0]); L.new(tr.outputs[0],ms.inputs[1]); L.new(em.outputs[0],ms.inputs[2]); L.new(ms.outputs[0],out.inputs[0])
     else: L.new(em.outputs[0],out.inputs[0])
@@ -67,7 +79,7 @@ def make(name,ps,rig,mats,weld=True):
     keys=sorted({k for p in ps for k in p.keys}); K={k:[] for k in keys}
     for p in ps:
         if p.mat not in used: used.append(p.mat)
-        mi=used.index(p.mat); fl=[tuple(int(i)+off for i in f) for f in p.F]; F+=fl; MI+=[mi]*len(fl); UV.append(p.uv); V.append(p.V)
+        mi=used.index(p.mat); fl=[tuple(int(i)+off for i in f) for f in p.F]; F+=fl; MI+=[mi]*len(fl); UV.append(p.uv if p.uvfun is None else p.uvfun(p.V,p.F)); V.append(p.V)
         for k in keys: K[k].append(p.keys.get(k,p.V))
         for b,w in p.w(p.V).items():
             W.setdefault(b,[]).append((off,np.asarray(w,float)))
@@ -76,7 +88,14 @@ def make(name,ps,rig,mats,weld=True):
     for u in used: me.materials.append(mats[u])
     me.polygons.foreach_set('material_index',MI); me.polygons.foreach_set('use_smooth',[True]*len(F))
     uv=me.uv_layers.new(name='UVMap'); uv.data.foreach_set('uv',np.concatenate(UV).ravel()); me.update()
-    if name=='Face': me.normals_split_custom_set_from_vertices(N((V-[0,.035,1.475])*[1,1.1,.75]).tolist())
+    cn=None
+    if name=='Face': cn=N((V-[0,.035,1.475])*[1,1.1,.75])
+    elif any(p.nfun is not None for p in ps):
+        cn=np.zeros(len(V)*3); me.vertices.foreach_get('normal',cn); cn=cn.reshape(-1,3); o_=0
+        for p in ps:
+            if p.nfun is not None: cn[o_:o_+len(p.V)]=p.nfun(p.V)
+            o_+=len(p.V)
+    if cn is not None: me.normals_split_custom_set_from_vertices(cn.tolist())
     ob=bpy.data.objects.new(name,me); bpy.context.scene.collection.objects.link(ob)
     T=np.zeros((len(V),len(W))); 
     for j,(b,l) in enumerate(W.items()):
@@ -91,13 +110,13 @@ def make(name,ps,rig,mats,weld=True):
         ob.shape_key_add(name='Basis')
         for k in keys: s=ob.shape_key_add(name=k); s.value=0; s.data.foreach_set('co',np.concatenate(K[k]).ravel())
     ob.parent=rig; md=ob.modifiers.new('Armature','ARMATURE'); md.object=rig; return ob
-RATIO={'Body':.45,'Outfit':.33,'Shoes':.33}
+RATIO={'Body':.40,'Outfit':.28,'Shoes':.30} if LOD else {'Body':.55,'Outfit':.45,'Shoes':.5}
 def reduce(p,ratio):
     """collapse-decimate one marching-cubes piece (trims stay dense so their edges are clean)"""
     if not isinstance(p.F,np.ndarray): return p
     me=bpy.data.meshes.new('t'); me.from_pydata(p.V.tolist(),[],p.F.tolist()); o=bpy.data.objects.new('t',me); bpy.context.scene.collection.objects.link(o)
     d=o.modifiers.new('d','DECIMATE'); d.ratio=.8 if p.mat=='pink' else ratio; e=o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-    V=np.array([v.co[:] for v in e.vertices]); F=np.array([f.vertices[:] for f in e.polygons]); bpy.data.objects.remove(o); return Piece(V,F,p.mat,w=p.w)
+    V=np.array([v.co[:] for v in e.vertices]); F=np.array([f.vertices[:] for f in e.polygons]); bpy.data.objects.remove(o); return Piece(V,F,p.mat,w=p.w,nfun=p.nfun,uvfun=p.uvfun)
 def build(outline=True,decimate=True):
     bpy.ops.wm.read_factory_settings(use_empty=True); sc=bpy.context.scene
     ar=bpy.data.armatures.new('Armature'); rig=bpy.data.objects.new('YeonSeohwa',ar); sc.collection.objects.link(rig); bpy.context.view_layer.objects.active=rig; bpy.ops.object.mode_set(mode='EDIT')
@@ -110,9 +129,9 @@ def build(outline=True,decimate=True):
         if decimate and n in RATIO: ps=[reduce(p,RATIO[n]) for p in ps]
         o=make(n,ps,rig,mats); obs[n]=o
         if outline:
-            o.data.materials.append(ol); s=o.modifiers.new('Outline','SOLIDIFY'); s.thickness={'Face':.0009,'Hair':.0012,'Tail':.0013,'Accessories':.0006}.get(n,.0011); s.offset=1; s.use_flip_normals=True; s.use_rim=False; s.material_offset=len(o.data.materials)-1
+            o.data.materials.append(ol); s=o.modifiers.new('Outline','SOLIDIFY'); s.thickness={'Face':.0009,'Hair':.0010,'Tail':.0010,'Accessories':.0006}.get(n,.0011); s.offset=1; s.use_flip_normals=True; s.use_rim=False; s.material_offset=len(o.data.materials)-1
             if n=='Face':
-                g=o.vertex_groups.new(name='OutlineMask'); g.add([v.index for v in o.data.vertices if v.index<len(G['Face'][0].V)],1,'REPLACE'); s.vertex_group='OutlineMask'; s.thickness_vertex_group=0
+                g=o.vertex_groups.new(name='OutlineMask'); g.add(list(range(face.NSKULL)),1,'REPLACE'); s.vertex_group='OutlineMask'; s.thickness_vertex_group=0
     return rig,obs
 def world():
     sc=bpy.context.scene; w=bpy.data.worlds.new('W'); sc.world=w; w.use_nodes=True; w.node_tree.nodes['Background'].inputs[0].default_value=(1,1,1,1); w.node_tree.nodes['Background'].inputs[1].default_value=.12

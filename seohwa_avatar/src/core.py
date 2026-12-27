@@ -1,5 +1,6 @@
 """Geometry helpers: SDF -> mesh, exact iso-clipping, lofts and tubes (numpy only)."""
-import numpy as np
+import numpy as np, os
+LOD=int(os.environ.get("SEOHWA_LOD","0"))      # 1 = lighter mesh for real-time use (VRM)
 from scipy.interpolate import PchipInterpolator as Pchip
 from skimage.measure import marching_cubes
 
@@ -12,18 +13,17 @@ def sstep(a,b,x):
 
 class Piece:
     """mesh fragment; uv is per face-corner, keys = {shape key: verts}"""
-    def __init__(s,V,F,mat,uv=None,w=None,keys=None):
-        s.V=np.asarray(V,float); s.F=F; s.mat=mat; s.w=w; s.keys=keys or {}
+    def __init__(s,V,F,mat,uv=None,w=None,keys=None,nfun=None,uvfun=None):
+        s.V=np.asarray(V,float); s.F=F; s.mat=mat; s.w=w; s.keys=keys or {}; s.nfun=nfun; s.uvfun=uvfun
         n=sum(len(f) for f in F) if isinstance(F,list) else F.size
         s.uv=np.zeros((n,2)) if uv is None else np.asarray(uv,float)
     def mirror(s,w=None):
-        m=np.array([-1,1,1])
-        if not isinstance(s.F,list): return Piece(s.V*m,s.F[:,::-1],s.mat,None,w or s.w)
-        F=[tuple(f[::-1]) for f in s.F]
-        out=[];i=0
+        m=np.array([-1,1,1]); nf=None if s.nfun is None else (lambda P,f=s.nfun:f(P*m)*m)
+        if not isinstance(s.F,list): return Piece(s.V*m,s.F[:,::-1],s.mat,None,w or s.w,nfun=nf,uvfun=s.uvfun)
+        F=[tuple(f[::-1]) for f in s.F]; out=[];i=0
         for f in s.F:
             out.append(s.uv[i:i+len(f)][::-1]); i+=len(f)
-        return Piece(s.V*m,F,s.mat,np.concatenate(out),w or s.w,{k:v*m for k,v in s.keys.items()})
+        return Piece(s.V*m,F,s.mat,np.concatenate(out),w or s.w,{k:v*m for k,v in s.keys.items()},nf)
 
 def grad(f,P,e=5e-4):
     g=np.empty_like(P)
@@ -160,3 +160,37 @@ def box(c,axes,half,mat,bev=.25,w=None):
     V,F,uv=loft(rings,cap0=True,cap1=True)
     P=(V-np.asarray(c)); U=np.stack([P@A[0]/h[0]*.5+.5,P@A[1]/h[1]*.5+.5],1)
     uv=np.concatenate([U[list(f)] for f in F]); return orient(Piece(V,F,mat,uv,w))
+
+# ---------------------------------------------------------------- v2 helpers
+def gn(sdf): return lambda P:N(grad(sdf,P))
+def taper(k,root=.4,a=.35,b=.5,pw=1.7):
+    t=np.linspace(0,1,k); return np.interp(t,[0,a*.6,a],[root,.88,1])*(1-.985*np.clip((t-b)/(1-b),0,1)**pw)
+def clump(C,out,width,thick,mat,v,u=(0,1),w=None,back=.3,n=5):
+    """volumetric hair/fur/petal clump: rounded front face looking along `out`, flatter (or concave) back"""
+    C=np.asarray(C,float); out=np.asarray(out,float); width=np.asarray(width,float); thick=np.asarray(thick,float); v=np.asarray(v,float)
+    if LOD and len(C)>8:
+        i=np.r_[0:len(C)-1:2,len(C)-1]; C=C[i]; width=width[i]; thick=thick[i]; v=v[i]; out=out[i] if out.ndim==2 else out; n=max(3,n-2)
+    T,S,O=frames(C,out); a=np.linspace(0,np.pi,n+1)
+    x=np.r_[np.cos(a),np.cos(a[1:-1])[::-1]]; y=np.r_[np.sin(a)**.8,-back*np.sin(a[1:-1])[::-1]]
+    W=np.asarray(width,float)[:,None]; Hh=np.asarray(thick,float)[:,None]
+    R=C[:,None]+(W*x)[...,None]*S[:,None]+(Hh*y)[...,None]*O[:,None]
+    uf=(1-np.cos(a))/2; uu=u[0]+(u[1]-u[0])*np.r_[uf,uf[1:-1][::-1],0]
+    V,F,uv=loft(R,cap0=True,cap1=True,uvu=uu,uvv=v); return orient(Piece(V,F,mat,uv,w))
+def flower(c,axis,s,w,mat='lotus',petals=((5,.9,.85),(5,1.,.5),(3,1.,.2)),up=(0,0,1)):
+    """lotus: rings of cupped petals (count, length, openness) around `axis`"""
+    A=N(np.asarray(axis,float)); up=np.asarray(up,float)
+    if abs(A@up)>.9: up=np.array([0,-1.,0])
+    X=N(np.cross(up,A)); Y=np.cross(A,X); out=[]; tt=np.linspace(0,1,9); c=np.asarray(c,float)
+    for li,(n,L,op) in enumerate(petals):
+        for i in range(n):
+            a=2*np.pi*(i+.5*(li%2))/n+.5*np.pi; r=np.cos(a)*X+np.sin(a)*Y
+            C=c+s*L*(np.outer(op*.8*np.sin(np.pi*tt*.62),r)+np.outer(tt*(1.1-.35*op),A))
+            wd=s*L*.36*np.sin(np.pi*tt**.7)**.75; wd[0]=s*L*.14; wd[-1]=s*L*.012
+            out.append(clump(C,np.outer(np.ones(9),r)-np.outer(.7*(tt-.35),A),wd,wd*.26+s*.012,mat,tt*0+.5,w=w,back=-.5,n=4))
+    out.append(ellipsoid(c+A*s*.12,(s*.2,)*3,mat,8,6,w)); return out
+def gem(c,ax,up,r,h,mat,w=None):
+    ax=N(np.asarray(ax,float)); up=np.asarray(up,float); s=N(np.cross(up,ax)); c=np.asarray(c,float)
+    V=np.array([c+up*h,c+s*r,c-up*h,c-s*r,c+ax*r*.7,c-ax*r*.5])
+    return orient(Piece(V,[(0,4,1),(1,4,2),(2,4,3),(3,4,0),(0,1,5),(1,2,5),(2,3,5),(3,0,5)],mat,w=w))
+def along(core,t):
+    i=np.asarray(t)*(len(core)-1); return np.stack([np.interp(i,np.arange(len(core)),core[:,j]) for j in range(3)],1)

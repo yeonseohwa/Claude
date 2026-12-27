@@ -1,5 +1,6 @@
 """python export.py blend|vrm  -> ../yeonseohwa.blend / ../yeonseohwa.vrm"""
 import sys,json,struct,os
+if sys.argv[-1]=="vrm": os.environ["SEOHWA_LOD"]="1"
 from build import *
 from mathutils import Matrix,Vector,Quaternion
 def aim(rig,bone,d):

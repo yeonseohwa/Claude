@@ -26,7 +26,8 @@ def torso(P,o=0):
     return np.maximum(f,np.maximum(z-1.365-o,.885-o-z))
 def leg(P,o=0):
     x,y,z=P.T; cx,hw,yf,yb=ev(LEG,z)
-    f=sect(z,np.abs(x)-cx,y,hw+o,yf-o,yb+o,2.05)
+    sq=.0026*np.exp(-((z-.724)/.015)**2)-.0014*np.exp(-((z-.698)/.008)**2)      # thigh squish over the stocking band
+    f=sect(z,np.abs(x)-cx,y,hw+o+sq,yf-o-sq,yb+o+sq,2.05)
     return np.maximum(f,np.maximum(z-.93-o,.07-o-z))
 def bust(P,o=0):
     x,y,z=P.T; x=np.abs(x)
@@ -57,28 +58,29 @@ def top_sdf(P,o=.0035):
 
 # ---- head ---------------------------------------------------------------
 #          z     yf     yb    hw    yc
-HEAD=tab([(1.394,-.062,-.050,.006,-.056),(1.398,-.0675,-.032,.0190,-.050),(1.408,-.0715,-.008,.0345,-.040),(1.424,-.0735,.030,.0500,-.022),
- (1.445,-.0745,.070,.0640,-.004),(1.470,-.0750,.098,.0755,.008),(1.50,-.0755,.116,.0815,.016),(1.53,-.0775,.125,.0840,.022),
+HEAD=tab([(1.394,-.062,-.050,.006,-.056),(1.398,-.0675,-.032,.0260,-.050),(1.408,-.0715,-.008,.0425,-.040),(1.424,-.0735,.030,.0575,-.022),
+ (1.445,-.0745,.070,.0690,-.004),(1.470,-.0750,.098,.0775,.008),(1.50,-.0755,.116,.0815,.016),(1.53,-.0775,.125,.0840,.022),
  (1.56,-.0765,.125,.0825,.026),(1.585,-.068,.116,.0745,.028),(1.605,-.050,.096,.0580,.028),(1.617,-.026,.072,.036,.026),(1.623,.018,.030,.004,.024)])
 HC=np.array([0,.022,1.515])
+def nfz(z): return 2.2+.45*sstep(1.43,1.475,z)      # flatter face plane around the eyes
 def features(x,z):
     """relief added along -Y on the face"""
-    nose=.0105*np.exp(-(x/.0055)**2-((z-1.4625)/.0065)**2)+.0045*np.exp(-(x/.006)**2-((z-1.476)/.014)**2)
-    eye=-.0035*np.exp(-((np.abs(x)-.038)/.020)**2-((z-1.486)/.016)**2)
-    lips=.0018*np.exp(-(x/.012)**2-((z-1.428)/.008)**2)
-    cheek=.0015*np.exp(-((np.abs(x)-.042)/.018)**2-((z-1.448)/.016)**2)
+    nose=.0100*np.exp(-(x/.0050)**2-((z-1.4555)/.0060)**2)+.0045*np.exp(-(x/.006)**2-((z-1.470)/.014)**2)
+    eye=-.0030*np.exp(-((np.abs(x)-.042)/.022)**2-((z-1.480)/.014)**2)
+    lips=.0016*np.exp(-(x/.012)**2-((z-1.4235)/.007)**2)
+    cheek=.0018*np.exp(-((np.abs(x)-.045)/.018)**2-((z-1.445)/.016)**2)
     return nose+eye+lips+cheek
 def head_pt(a,z,d=0,feat=False):
     """a=0 front, +90deg = her left, 180 back; d = offset outward"""
     a=np.asarray(a,float); z=np.asarray(z,float); s=1+d/.10
     zz=(z-HC[2])/s+HC[2]; yf,yb,hw,yc=ev(HEAD,zz)
-    c,si=np.cos(a),np.sin(a); n=2/2.25
+    c,si=np.cos(a),np.sin(a); n=np.where(c>0,2/nfz(zz),2/2.25)
     x=hw*np.sign(si)*np.abs(si)**n
     y=np.where(c>0,yc-(yc-yf)*np.abs(c)**n,yc+(yb-yc)*np.abs(c)**n)
     if feat: y=y-np.where(c>0,features(x,zz),0)
     return np.stack(np.broadcast_arrays(x*s,(y-HC[1])*s+HC[1],z),-1)
 def face_y(x,z):
-    yf,yb,hw,yc=ev(HEAD,z); n=2.25
+    yf,yb,hw,yc=ev(HEAD,z); n=nfz(z)
     q=np.clip(1-np.abs(x/hw)**n,0,1)**(1/n)
     return yc-(yc-yf)*q-features(x,z)
 def on_face(xz,off):
